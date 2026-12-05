@@ -4,6 +4,7 @@
  */
 
 import { useEffect, useMemo, useState } from 'react';
+import { AiAssistantView } from './components/AiAssistantView';
 import { BookmarksView } from './components/BookmarksView';
 import { ChargeCalculator } from './components/ChargeCalculator';
 import { GlobalSearchModal } from './components/GlobalSearchModal';
@@ -28,9 +29,9 @@ export default function App() {
   const [bookmarkedIds, setBookmarkedIds] = useState<string[]>(() => {
     try {
       const raw = localStorage.getItem(BOOKMARKS_STORAGE_KEY);
-      return raw ? (JSON.parse(raw) as string[]) : ['uk-17-1', 'pk-2-2'];
+      return raw ? (JSON.parse(raw) as string[]) : ['uk-12-8', 'pk-1'];
     } catch {
-      return ['uk-17-1', 'pk-2-2'];
+      return ['uk-12-8', 'pk-1'];
     }
   });
 
@@ -122,6 +123,7 @@ export default function App() {
         {(
           [
             { id: 'catalog', label: 'Каталог' },
+            { id: 'assistant', label: 'ИИ-помощник' },
             { id: 'calculator', label: `Калькулятор (${selectedCharges.length})` },
             { id: 'procedure', label: 'Задержание' },
             { id: 'bookmarks', label: `Закладки (${bookmarkedIds.length})` },
@@ -179,6 +181,8 @@ export default function App() {
               onToggleCharge={handleToggleCharge}
             />
           )}
+
+          {activeTab === 'assistant' && <AiAssistantView />}
 
           {activeTab === 'calculator' && (
             <ChargeCalculator

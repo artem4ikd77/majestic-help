@@ -1,6 +1,12 @@
 import { Menu, Search, X } from 'lucide-react';
 
-export type ActiveTab = 'catalog' | 'reader' | 'calculator' | 'procedure' | 'bookmarks';
+export type ActiveTab =
+  | 'catalog'
+  | 'reader'
+  | 'calculator'
+  | 'procedure'
+  | 'bookmarks'
+  | 'assistant';
 
 interface TopBarProps {
   activeTab: ActiveTab;
@@ -23,6 +29,7 @@ export function TopBar({
 }: TopBarProps) {
   const navItems: { id: ActiveTab; label: string; count?: number }[] = [
     { id: 'catalog', label: 'Каталог законов' },
+    { id: 'assistant', label: 'ИИ-помощник' },
     { id: 'calculator', label: 'Калькулятор статей', count: chargeCount },
     { id: 'procedure', label: 'Процедура задержания' },
     { id: 'bookmarks', label: 'Закладки', count: bookmarkCount },
@@ -53,7 +60,7 @@ export function TopBar({
           </a>
         </div>
 
-        {/* Zone 2: Clean single-line text nav links */}
+        {/* Zone 2: 5 clean single-line text nav links */}
         <nav className="hidden md:flex items-center gap-6 text-sm font-medium">
           {navItems.map((item) => {
             const isActive =

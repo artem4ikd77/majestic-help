@@ -23,7 +23,7 @@ interface LawReaderProps {
 const CATEGORY_TEXT: Record<LawCategory, string> = {
   codes: 'Кодексы',
   constitutional: 'Конституционные законы',
-  laws: 'Законы штата',
+  laws: 'Законы и правила',
   charters: 'Уставы ведомств',
 };
 
@@ -41,13 +41,11 @@ export function LawReader({
   const [localSearch, setLocalSearch] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  // Reset chapter filter when law changes, unless a specific article is targeted
   useEffect(() => {
     setActiveChapterId('all');
     setLocalSearch('');
   }, [law.id]);
 
-  // Scroll smoothly to highlighted article when opened from search or quick links
   useEffect(() => {
     if (!highlightedArticleId) return;
     setActiveChapterId('all');
@@ -109,7 +107,7 @@ export function LawReader({
         <span aria-hidden="true">/</span>
         <span>{CATEGORY_TEXT[law.category]}</span>
         <span aria-hidden="true">/</span>
-        <span className="text-slate-900 font-medium dark:text-slate-200">{law.shortName}</span>
+        <span className="font-medium text-slate-900 dark:text-slate-200">{law.shortName}</span>
       </div>
 
       {/* Document Header */}
@@ -122,13 +120,22 @@ export function LawReader({
           <span aria-hidden="true">·</span>
           <span>{law.updatedAt}</span>
           <span aria-hidden="true">·</span>
-          <span className="tabular-nums">{law.chapters.length} гл.</span>
+          <span className="tabular-nums">{law.chapters.length} разд.</span>
           <span aria-hidden="true">·</span>
           <span className="tabular-nums">{totalArticles} ст.</span>
         </div>
         <p className="mt-3 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
           {law.summary}
         </p>
+
+        {law.verificationNote && (
+          <div className="mt-3 rounded-md border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs leading-relaxed text-slate-600 dark:border-slate-800 dark:bg-slate-900/70 dark:text-slate-300">
+            <span className="font-semibold text-slate-800 dark:text-slate-100">
+              Статус сверки:{' '}
+            </span>
+            {law.verificationNote}
+          </div>
+        )}
 
         {/* Chapter Filter & In-Document Search */}
         <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -142,7 +149,7 @@ export function LawReader({
                   : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
               }`}
             >
-              Все главы
+              Все разделы
             </button>
             {law.chapters.map((ch) => (
               <button
@@ -236,51 +243,21 @@ export function LawReader({
                             </h3>
                           </div>
 
-                          {/* Clean unboxed penalty metadata line */}
-                          {article.penalty && (
+                          {/* Unboxed metadata & penalty summary */}
+                          {(article.verifiedSource || article.penalty) && (
                             <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-xs text-slate-600 dark:text-slate-300">
-                              {typeof article.penalty.stars === 'number' && (
-                                <span
-                                  className={
-                                    article.penalty.stars >= 4
-                                      ? 'font-semibold text-red-700 dark:text-red-400'
-                                      : 'font-semibold text-amber-700 dark:text-amber-400'
-                                  }
-                                >
-                                  Розыск: {article.penalty.stars}★
+                              {article.verifiedSource && (
+                                <span className="text-emerald-700 dark:text-emerald-400">
+                                  Источник: {article.verifiedSource}
                                 </span>
                               )}
-                              {typeof article.penalty.prisonMonths === 'number' && (
+                              {article.penalty?.fineLabel && (
                                 <>
-                                  <span aria-hidden="true">·</span>
-                                  <span>Срок: {article.penalty.prisonMonths} мес.</span>
+                                  {article.verifiedSource && <span aria-hidden="true">·</span>}
+                                  <span>{article.penalty.fineLabel}</span>
                                 </>
                               )}
-                              {typeof article.penalty.fine === 'number' && (
-                                <>
-                                  <span aria-hidden="true">·</span>
-                                  <span>
-                                    Штраф: ${article.penalty.fine.toLocaleString('en-US')}
-                                  </span>
-                                </>
-                              )}
-                              {typeof article.penalty.bailAllowed === 'boolean' && (
-                                <>
-                                  <span aria-hidden="true">·</span>
-                                  <span
-                                    className={
-                                      article.penalty.bailAllowed
-                                        ? 'text-emerald-700 dark:text-emerald-400'
-                                        : 'text-red-700 dark:text-red-400'
-                                    }
-                                  >
-                                    {article.penalty.bailAllowed
-                                      ? `Залог: $${(article.penalty.bailAmount || 0).toLocaleString('en-US')}`
-                                      : 'Без залога'}
-                                  </span>
-                                </>
-                              )}
-                              {article.penalty.jurisdiction && (
+                              {article.penalty?.jurisdiction && (
                                 <>
                                   <span aria-hidden="true">·</span>
                                   <span className="text-slate-500 dark:text-slate-400">

@@ -11,7 +11,7 @@ export interface PenaltyInfo {
   prisonMonths?: number;
   /** Сумма штрафа в долларах ($) */
   fine?: number;
-  /** Диапазон или примечание к штрафу/сроку */
+  /** Диапазон или текстовое описание санкции */
   fineLabel?: string;
   /** Допустим ли выход под залог */
   bailAllowed?: boolean;
@@ -29,6 +29,7 @@ export interface LawArticle {
   title: string;
   content: string[];
   note?: string;
+  verifiedSource?: string;
   penalty?: PenaltyInfo;
 }
 
@@ -47,6 +48,7 @@ export interface LawDocument {
   category: LawCategory;
   updatedAt: string;
   authority: string;
+  verificationNote?: string;
   summary: string;
   chapters: LawChapter[];
 }
@@ -67,4 +69,11 @@ export interface ChargeItem {
   articleNumber: string;
   articleTitle: string;
   penalty: PenaltyInfo;
+}
+
+export interface AssistantMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  timestamp: string;
 }

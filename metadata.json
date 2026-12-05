@@ -2,5 +2,7 @@
   "name": "Orlando Legal — Законодательная база штата",
   "description": "Интерактивный справочник законов, кодексов, конституционных актов и уставов государственных структур сервера Orlando (GTA RP).",
   "requestFramePermissions": [],
-  "majorCapabilities": []
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }

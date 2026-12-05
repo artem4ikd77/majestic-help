@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ArrowRight, BookOpen, Calculator, ClipboardCheck, Search } from 'lucide-react';
+import { ArrowRight, BookOpen, MessageSquareText, Search } from 'lucide-react';
 import { LawCategory, LawDocument } from '../types/legal';
 import { ActiveTab } from './TopBar';
 
@@ -16,59 +16,59 @@ const FILTER_TABS: { id: CategoryFilter; label: string }[] = [
   { id: 'all', label: 'Все документы' },
   { id: 'codes', label: 'Кодексы' },
   { id: 'constitutional', label: 'Конституционные' },
-  { id: 'laws', label: 'Законы штата' },
+  { id: 'laws', label: 'Законы и ПГО' },
   { id: 'charters', label: 'Уставы ведомств' },
 ];
 
 const CATEGORY_TEXT: Record<LawCategory, string> = {
   codes: 'Кодекс',
   constitutional: 'Конституционный закон',
-  laws: 'Закон штата',
+  laws: 'Закон / Правила',
   charters: 'Устав ведомства',
 };
 
-const QUICK_ARTICLES = [
-  {
-    lawId: 'criminal-code',
-    articleId: 'uk-17-1',
-    code: 'ст. 17.1 УК',
-    label: 'Посягательство на жизнь сотрудника',
-    meta: '5 ★ · 50 мес. · $40,000',
-  },
-  {
-    lawId: 'criminal-code',
-    articleId: 'uk-17-6',
-    code: 'ст. 17.6 УК',
-    label: 'Неповиновение законному требованию',
-    meta: '2 ★ · 20 мес. · $12,000',
-  },
+const VERIFIED_QUICK_ARTICLES = [
   {
     lawId: 'criminal-code',
     articleId: 'uk-12-8',
     code: 'ст. 12.8 УК',
-    label: 'Незаконный оборот оружия и спецсредств',
-    meta: '4 ★ · 40 мес. · $25,000',
+    label: 'Незаконный оборот оружия, спецсредств и медпрепаратов',
+    meta: 'Подтверждено · ACT.311',
   },
   {
     lawId: 'criminal-code',
     articleId: 'uk-15-6',
-    code: 'ст. 15.6 УК',
+    code: 'ст. 15.6 УК (ч. 1)',
     label: 'Халатность должностного лица',
-    meta: '3 ★ · Суд / Прокуратура',
+    meta: 'Подтверждено · gov-orlando.org',
   },
   {
     lawId: 'procedural-code',
-    articleId: 'pk-2-2',
-    code: 'ст. 17 ПК',
-    label: 'Последовательность действий при задержании',
-    meta: 'Процессуальный регламент',
+    articleId: 'pk-1',
+    code: 'ст. 1 ПК',
+    label: 'Цели Процессуального кодекса (ч. 1–2)',
+    meta: 'Подтверждено · gov-orlando.org',
   },
   {
     lawId: 'procedural-code',
-    articleId: 'pk-2-3',
-    code: 'ст. 18 ПК',
-    label: 'Правило Миранды',
-    meta: 'Обязательное оглашение прав',
+    articleId: 'pk-17-1',
+    code: 'ст. 17.1 ПК',
+    label: 'Задержание сотрудников Weazel News',
+    meta: 'Подтверждено · gov-orlando.org',
+  },
+  {
+    lawId: 'criminal-appendix-zones',
+    articleId: 'uk-app-6',
+    code: 'ст. 6 Прил. к УК',
+    label: 'Цветовое зонирование охраняемых территорий',
+    meta: 'Подтверждено · gov-orlando.org',
+  },
+  {
+    lawId: 'rules-state-orgs',
+    articleId: 'pgo-10-5',
+    code: 'ст. 10.5 ПГО',
+    label: 'Правила подачи объявлений и новостей',
+    meta: 'Подтверждено · gov-orlando.org',
   },
 ];
 
@@ -111,17 +111,18 @@ export function LawCatalog({
       {/* Header Section */}
       <div className="border-b border-slate-200 pb-6 dark:border-slate-800">
         <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
-          Штат Сан-Андреас · Сервер Orlando · Актуальная правовая база
+          Штат Сан-Андреас · Сервер Orlando · Проверенный реестр нормативных актов
         </div>
         <h1 className="mt-2 font-display text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl dark:text-white text-balance">
           Законы, кодексы и уставы сервера Orlando
         </h1>
         <p className="mt-2 max-w-2xl text-sm leading-relaxed text-slate-600 dark:text-slate-400">
-          Нажмите на любой документ или статью ниже, чтобы открыть текст, оглавление по главам,
-          санкции по розыску и штрафам.
+          Нажмите на любой документ для просмотра. В базу включены только проверенные по
+          открытым материалам Orlando (docossum.com и gov-orlando.org) статьи — без
+          выдуманных сумм штрафов и непроверенной нумерации.
         </p>
 
-        {/* Quick Workspace Action Strip (No pills, clean structural cards) */}
+        {/* Quick Workspace Action Strip */}
         <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-3">
           <button
             type="button"
@@ -133,7 +134,7 @@ export function LawCatalog({
                 Глобальный поиск
               </div>
               <div className="mt-0.5 text-xs text-slate-500 tabular-nums dark:text-slate-400">
-                {laws.length} документов · {totalArticles} статей
+                {laws.length} документов · {totalArticles} разделов и статей
               </div>
             </div>
             <Search className="h-4 w-4 text-slate-400" />
@@ -141,18 +142,18 @@ export function LawCatalog({
 
           <button
             type="button"
-            onClick={() => onNavigate('calculator')}
+            onClick={() => onNavigate('assistant')}
             className="flex items-center justify-between rounded-lg border border-slate-200 bg-white px-4 py-3 text-left transition-colors hover:border-blue-600/50 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-blue-500/50 dark:hover:bg-slate-800/80"
           >
             <div>
               <div className="text-sm font-semibold text-slate-900 dark:text-white">
-                Калькулятор DataBase
+                ИИ-помощник
               </div>
               <div className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                Расчёт розыска, срока и штрафов
+                Консультация по законам Orlando
               </div>
             </div>
-            <Calculator className="h-4 w-4 text-slate-400" />
+            <MessageSquareText className="h-4 w-4 text-slate-400" />
           </button>
 
           <button
@@ -165,23 +166,23 @@ export function LawCatalog({
                 Процедура задержания
               </div>
               <div className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                10 этапов ПК и правило Миранды
+                Этапы ПК, Миранда и таймер
               </div>
             </div>
-            <ClipboardCheck className="h-4 w-4 text-slate-400" />
+            <BookOpen className="h-4 w-4 text-slate-400" />
           </button>
         </div>
       </div>
 
-      {/* Frequently clicked key articles */}
+      {/* Verified Quick Articles */}
       <section className="mt-6">
         <div className="flex items-center justify-between">
           <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
-            Ключевые статьи для быстрого перехода
+            Проверенные статьи Orlando для быстрого перехода
           </h2>
         </div>
         <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-          {QUICK_ARTICLES.map((item) => (
+          {VERIFIED_QUICK_ARTICLES.map((item) => (
             <button
               key={item.articleId}
               type="button"
@@ -199,7 +200,7 @@ export function LawCatalog({
                   {item.label}
                 </div>
               </div>
-              <div className="mt-2 font-mono text-xs text-slate-500 dark:text-slate-400">
+              <div className="mt-2 text-xs text-slate-500 dark:text-slate-400">
                 {item.meta}
               </div>
             </button>
@@ -283,7 +284,7 @@ export function LawCatalog({
                   <div>
                     <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
                       <span>
-                        {CATEGORY_TEXT[law.category]} · {law.chapters.length} гл. ·{' '}
+                        {CATEGORY_TEXT[law.category]} · {law.chapters.length} разд. ·{' '}
                         <span className="tabular-nums">{articleCount} ст.</span>
                       </span>
                       <BookOpen className="h-3.5 w-3.5 shrink-0 text-slate-400 transition-colors group-hover:text-blue-600 dark:group-hover:text-blue-400" />
