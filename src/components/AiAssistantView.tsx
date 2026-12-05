@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
-import { Check, Copy, RotateCcw, Send } from 'lucide-react';
+import { Check, Copy, RotateCcw, Scale, Send, Square, User } from 'lucide-react';
 import { AssistantMessage } from '../types/legal';
+import { FormattedLegalText } from './FormattedLegalText';
 
 const SUGGESTED_QUESTIONS = [
   'Что входит в статью 12.8 УК Orlando с учётом поправки ACT.311?',
@@ -12,78 +13,156 @@ const SUGGESTED_QUESTIONS = [
 export function AiAssistantView() {
   const [messages, setMessages] = useState<AssistantMessage[]>([]);
   const [input, setInput] = useState('');
-  const [isLoading, setIsLoading] = useState(false);
+  const [isStreaming, setIsStreaming] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, isLoading]);
+  }, [messages, isStreaming]);
+
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, []);
+
+  const stopStreaming = () => {
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    setIsStreaming(false);
+  };
 
   const sendQuestion = async (questionText: string) => {
     const trimmed = questionText.trim();
-    if (!trimmed || isLoading) return;
+    if (!trimmed || isStreaming) return;
+
+    const timestamp = new Date().toLocaleTimeString('ru-RU', {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
 
     const userMsg: AssistantMessage = {
       id: `user-${Date.now()}`,
       role: 'user',
       text: trimmed,
-      timestamp: new Date().toLocaleTimeString('ru-RU', {
-        hour: '2-digit',
-        minute: '2-digit',
-      }),
+      timestamp,
     };
 
-    const nextMessages = [...messages, userMsg];
-    setMessages(nextMessages);
+    const assistantId = `assistant-${Date.now() + 1}`;
+    const placeholderAssistantMsg: AssistantMessage = {
+      id: assistantId,
+      role: 'assistant',
+      text: '',
+      timestamp,
+    };
+
+    const historyForApi = [...messages, userMsg].map((m) => ({
+      role: m.role,
+      text: m.text,
+    }));
+
+    setMessages((prev) => [...prev, userMsg, placeholderAssistantMsg]);
     setInput('');
     setErrorMessage(null);
-    setIsLoading(true);
+    setIsStreaming(true);
+
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
 
     try {
       const response = await fetch('/api/assistant/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          messages: nextMessages.map((m) => ({
-            role: m.role,
-            text: m.text,
-          })),
-        }),
+        body: JSON.stringify({ messages: historyForApi }),
+        signal: controller.signal,
       });
 
-      const data = (await response.json()) as { reply?: string; error?: string };
+      const contentType = response.headers.get('content-type') || '';
 
-      if (!response.ok) {
-        throw new Error(
-          data.error || `Ошибка сервера (${response.status}). Попробуйте позже.`
-        );
+      if (!response.ok || contentType.includes('application/json')) {
+        const data = (await response.json()) as { reply?: string; error?: string };
+        if (!response.ok) {
+          throw new Error(
+            data.error || `Ошибка сервера (${response.status}). Попробуйте позже.`
+          );
+        }
+        if (data.reply) {
+          setMessages((prev) =>
+            prev.map((m) => (m.id === assistantId ? { ...m, text: data.reply! } : m))
+          );
+          return;
+        }
       }
 
-      if (!data.reply) {
-        throw new Error('Ассистент не вернул текст ответа.');
+      if (!response.body) {
+        throw new Error('Сервер не вернул поток данных.');
       }
 
-      const assistantMsg: AssistantMessage = {
-        id: `assistant-${Date.now()}`,
-        role: 'assistant',
-        text: data.reply,
-        timestamp: new Date().toLocaleTimeString('ru-RU', {
-          hour: '2-digit',
-          minute: '2-digit',
-        }),
-      };
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder('utf-8');
+      let buffer = '';
 
-      setMessages((prev) => [...prev, assistantMsg]);
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true });
+        const events = buffer.split('\n\n');
+        buffer = events.pop() ?? '';
+
+        for (const event of events) {
+          const lines = event.split('\n');
+          for (const line of lines) {
+            if (!line.startsWith('data: ')) continue;
+            const payload = line.slice(6).trim();
+            if (payload === '[DONE]') {
+              break;
+            }
+            try {
+              const parsed = JSON.parse(payload) as {
+                chunk?: string;
+                error?: string;
+              };
+              if (parsed.error) {
+                throw new Error(parsed.error);
+              }
+              if (parsed.chunk) {
+                setMessages((prev) =>
+                  prev.map((m) =>
+                    m.id === assistantId ? { ...m, text: m.text + parsed.chunk } : m
+                  )
+                );
+              }
+            } catch (parseErr) {
+              if (
+                parseErr instanceof Error &&
+                !parseErr.message.includes('JSON')
+              ) {
+                throw parseErr;
+              }
+            }
+          }
+        }
+      }
     } catch (err: unknown) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        return;
+      }
       const msg =
         err instanceof Error
           ? err.message
           : 'Не удалось связаться с сервером ассистента.';
       setErrorMessage(msg);
+      // Remove empty assistant placeholder on error
+      setMessages((prev) =>
+        prev.filter((m) => !(m.id === assistantId && m.text.trim() === ''))
+      );
     } finally {
-      setIsLoading(false);
+      abortControllerRef.current = null;
+      setIsStreaming(false);
     }
   };
 
@@ -107,7 +186,7 @@ export function AiAssistantView() {
       <div className="flex flex-col gap-3 border-b border-slate-200 pb-4 sm:flex-row sm:items-end sm:justify-between dark:border-slate-800">
         <div>
           <div className="text-xs font-medium text-slate-500 dark:text-slate-400">
-            Сервер Orlando · Юридическая консультация по проверенной базе
+            Сервер Orlando · Быстрая консультация по проверенной базе
           </div>
           <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
             ИИ-помощник по законам Orlando
@@ -117,6 +196,7 @@ export function AiAssistantView() {
           <button
             type="button"
             onClick={() => {
+              stopStreaming();
               setMessages([]);
               setErrorMessage(null);
             }}
@@ -138,8 +218,8 @@ export function AiAssistantView() {
               </h2>
               <p className="mt-1.5 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
                 Задайте вопрос по кодексам, статьям УК/ПК/ПГО, полномочиям госструктур или
-                процедуре задержания. Помощник опирается на проверенный реестр Orlando и не
-                выдумывает неподтверждённые номера статей.
+                процедуре задержания. Ответы приходят в реальном времени по потоку, без
+                выдуманных статей и лишнего ожидания.
               </p>
             </div>
 
@@ -162,53 +242,78 @@ export function AiAssistantView() {
             </div>
           </div>
         ) : (
-          messages.map((msg) => (
-            <div
-              key={msg.id}
-              className={`rounded-lg border p-4 ${
-                msg.role === 'user'
-                  ? 'border-blue-200 bg-blue-50/40 dark:border-blue-900/60 dark:bg-blue-950/20'
-                  : 'border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900'
-              }`}
-            >
-              <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
-                <span className="font-semibold text-slate-800 dark:text-slate-200">
-                  {msg.role === 'user' ? 'Вы' : 'Юридический помощник'}
-                </span>
-                <div className="flex items-center gap-2">
-                  <span className="font-mono">{msg.timestamp}</span>
-                  {msg.role === 'assistant' && (
-                    <button
-                      type="button"
-                      onClick={() => void handleCopy(msg.id, msg.text)}
-                      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:hover:bg-slate-800 dark:hover:text-white"
-                    >
-                      {copiedId === msg.id ? (
-                        <>
-                          <Check className="h-3 w-3 text-emerald-600" />
-                          <span>Скопировано</span>
-                        </>
+          messages.map((msg, index) => {
+            const isUser = msg.role === 'user';
+            const isActiveStreamTarget =
+              !isUser && isStreaming && index === messages.length - 1;
+
+            return (
+              <div
+                key={msg.id}
+                className={
+                  isUser ? 'flex justify-end' : 'flex justify-start'
+                }
+              >
+                <div
+                  className={
+                    isUser
+                      ? 'max-w-[85%] rounded-xl border border-blue-200 bg-blue-50/70 px-4 py-3 dark:border-blue-900/60 dark:bg-blue-950/30'
+                      : 'w-full rounded-xl border border-slate-200 bg-white px-5 py-4 shadow-2xs dark:border-slate-800 dark:bg-slate-900'
+                  }
+                >
+                  <div className="flex items-center justify-between gap-3 border-b border-slate-200/70 pb-2 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
+                    <div className="flex items-center gap-2 font-semibold text-slate-800 dark:text-slate-200">
+                      {isUser ? (
+                        <User className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
                       ) : (
-                        <>
-                          <Copy className="h-3 w-3" />
-                          <span>Копировать</span>
-                        </>
+                        <Scale className="h-3.5 w-3.5 text-blue-700 dark:text-blue-400" />
                       )}
-                    </button>
-                  )}
+                      <span>
+                        {isUser ? 'Ваш вопрос' : 'Юридический помощник Orlando'}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="font-mono">{msg.timestamp}</span>
+                      {!isUser && msg.text.trim().length > 0 && !isActiveStreamTarget && (
+                        <button
+                          type="button"
+                          onClick={() => void handleCopy(msg.id, msg.text)}
+                          className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:hover:bg-slate-800 dark:hover:text-white"
+                        >
+                          {copiedId === msg.id ? (
+                            <>
+                              <Check className="h-3 w-3 text-emerald-600" />
+                              <span>Скопировано</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="h-3 w-3" />
+                              <span>Копировать</span>
+                            </>
+                          )}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="mt-3">
+                    {isUser ? (
+                      <p className="whitespace-pre-wrap text-sm leading-relaxed text-slate-900 dark:text-slate-100">
+                        {msg.text}
+                      </p>
+                    ) : msg.text.length > 0 ? (
+                      <FormattedLegalText text={msg.text} />
+                    ) : (
+                      <p className="text-sm text-slate-500 dark:text-slate-400">
+                        Подбираю нормы Orlando...
+                      </p>
+                    )}
+                  </div>
                 </div>
               </div>
-              <div className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-slate-800 dark:text-slate-200">
-                {msg.text}
-              </div>
-            </div>
-          ))
-        )}
-
-        {isLoading && (
-          <div className="rounded-lg border border-slate-200 bg-white p-4 text-sm text-slate-500 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400">
-            Формулирую ответ по базе Orlando...
-          </div>
+            );
+          })
         )}
 
         {errorMessage && (
@@ -242,14 +347,25 @@ export function AiAssistantView() {
           aria-label="Вопрос ИИ-помощнику"
           className="min-h-[52px] flex-1 resize-none rounded-lg border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100"
         />
-        <button
-          type="submit"
-          disabled={!input.trim() || isLoading}
-          className="inline-flex h-[52px] items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 text-xs font-medium text-white transition-colors hover:bg-slate-800 disabled:opacity-40 whitespace-nowrap shrink-0 dark:bg-blue-600 dark:hover:bg-blue-500"
-        >
-          <Send className="h-4 w-4" />
-          <span>Спросить</span>
-        </button>
+        {isStreaming ? (
+          <button
+            type="button"
+            onClick={stopStreaming}
+            className="inline-flex h-[52px] items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 text-xs font-medium text-slate-800 transition-colors hover:bg-slate-100 whitespace-nowrap shrink-0 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+          >
+            <Square className="h-3.5 w-3.5 fill-current" />
+            <span>Остановить</span>
+          </button>
+        ) : (
+          <button
+            type="submit"
+            disabled={!input.trim()}
+            className="inline-flex h-[52px] items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 text-xs font-medium text-white transition-colors hover:bg-slate-800 disabled:opacity-40 whitespace-nowrap shrink-0 dark:bg-blue-600 dark:hover:bg-blue-500"
+          >
+            <Send className="h-4 w-4" />
+            <span>Спросить</span>
+          </button>
+        )}
       </form>
     </div>
   );

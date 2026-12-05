@@ -2,7 +2,7 @@ import 'dotenv/config';
 import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { GoogleGenAI } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import { ALL_ORLANDO_LAWS } from './src/data/chartersData.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -35,15 +35,44 @@ function buildOrlandoSystemInstruction(): string {
   }).join('\n');
 
   return [
-    'Ты — юридический ИИ-помощник по законодательной базе сервера Orlando (проект Majestic RP, штат Сан-Андреас).',
-    'Отвечай на русском языке чётко, структурированно и практично для сотрудников госструктур, адвокатов, прокуроров и граждан.',
-    'СТРОГОЕ ПРАВИЛО ТОЧНОСТИ: опирайся на приведённую ниже проверенную базу законов Orlando. Если пользователь спрашивает точный номер статьи, размер штрафа или срок в КПЗ, которых нет в проверенной базе ниже, НЕ выдумывай цифры и номера статей — честно укажи, что точный номер статьи или санкция требуют сверки с актуальным текстом на gov-orlando.org или docossum.com/legal/orlando.',
-    'Ниже представлен проверенный реестр документов и подтверждённых статей сервера Orlando:',
+    'Ты — быстрый и точный юридический ИИ-помощник по законодательной базе сервера Orlando (Majestic RP, штат Сан-Андреас).',
+    'Отвечай на русском языке лаконично, структурированно и удобно для чтения: используй короткие абзацы, подзаголовки (###), списки и выделяй ключевые нормы и статьи жирным шрифтом.',
+    'СТРОГОЕ ПРАВИЛО ТОЧНОСТИ: опирайся на проверенную базу Orlando ниже. Если в ней нет точного номера статьи, суммы штрафа или срока КПЗ, не придумывай цифры — честно укажи, что точные санкции нужно сверить на gov-orlando.org или docossum.com/legal/orlando.',
+    'Проверенный реестр Orlando:',
     verifiedCatalogSummary,
   ].join('\n\n');
 }
 
 const SYSTEM_INSTRUCTION = buildOrlandoSystemInstruction();
+
+function mapGeminiError(err: unknown): { status: number; message: string } {
+  const status =
+    typeof err === 'object' && err !== null && 'status' in err
+      ? Number((err as { status?: number }).status)
+      : 500;
+  const rawMessage = err instanceof Error ? err.message : String(err);
+
+  if (status === 403 || status === 400 || rawMessage.includes('API_KEY_INVALID')) {
+    return {
+      status: status === 400 ? 400 : 403,
+      message:
+        'Недействительный или отклонённый GEMINI_API_KEY. Проверьте ключ в настройках окружения.',
+    };
+  }
+
+  if (status === 429 || rawMessage.includes('RESOURCE_EXHAUSTED')) {
+    return {
+      status: 429,
+      message:
+        'Превышен лимит запросов к Gemini API. Подождите немного или проверьте квоту ключа.',
+    };
+  }
+
+  return {
+    status: 500,
+    message: 'Ошибка при обращении к ИИ-помощнику. Попробуйте повторить запрос.',
+  };
+}
 
 async function startServer() {
   const app = express();
@@ -54,7 +83,7 @@ async function startServer() {
     if (!apiKey) {
       res.status(503).json({
         error:
-          'Ключ GEMINI_API_KEY пока не настроен на сервере. Добавьте его в панели Settings > Secrets.',
+          'Ключ GEMINI_API_KEY пока не настроен на сервере. Добавьте его в панели Settings > Secrets (или в Environment Variables на Render).',
       });
       return;
     }
@@ -70,7 +99,7 @@ async function startServer() {
           typeof (m as ClientMessage).text === 'string' &&
           (m as ClientMessage).text.trim().length > 0
       )
-      .slice(-20)
+      .slice(-14)
       .map((m: ClientMessage) => ({
         role: m.role,
         text: m.text.trim().slice(0, 4000),
@@ -81,64 +110,65 @@ async function startServer() {
       return;
     }
 
-    try {
-      const ai = new GoogleGenAI({
-        apiKey,
-        httpOptions: {
-          headers: {
-            'User-Agent': 'aistudio-build',
-          },
+    const ai = new GoogleGenAI({
+      apiKey,
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
         },
-      });
+      },
+    });
 
-      const contents = messages.map((m) => ({
-        role: m.role === 'assistant' ? 'model' : 'user',
-        parts: [{ text: m.text }],
-      }));
+    const contents = messages.map((m) => ({
+      role: m.role === 'assistant' ? 'model' : 'user',
+      parts: [{ text: m.text }],
+    }));
 
-      const response = await ai.models.generateContent({
+    try {
+      const stream = await ai.models.generateContentStream({
         model: 'gemini-4-hydrogen',
         contents,
         config: {
           systemInstruction: SYSTEM_INSTRUCTION,
+          thinkingConfig: {
+            thinkingLevel: ThinkingLevel.LOW,
+          },
         },
       });
 
-      const reply = response.text?.trim();
-      if (!reply) {
-        res.status(502).json({
-          error: 'Модель не вернула текстовый ответ. Попробуйте переформулировать запрос.',
-        });
-        return;
+      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('Connection', 'keep-alive');
+      res.flushHeaders?.();
+
+      let emittedAny = false;
+      for await (const chunk of stream) {
+        const piece = chunk.text;
+        if (piece) {
+          emittedAny = true;
+          res.write(`data: ${JSON.stringify({ chunk: piece })}\n\n`);
+        }
       }
 
-      res.json({ reply });
+      if (!emittedAny) {
+        res.write(
+          `data: ${JSON.stringify({
+            error: 'Модель не вернула текстовый ответ. Попробуйте переформулировать запрос.',
+          })}\n\n`
+        );
+      }
+
+      res.write('data: [DONE]\n\n');
+      res.end();
     } catch (err: unknown) {
-      const status =
-        typeof err === 'object' && err !== null && 'status' in err
-          ? Number((err as { status?: number }).status)
-          : 500;
-      const rawMessage = err instanceof Error ? err.message : String(err);
-
-      if (status === 403 || status === 400 || rawMessage.includes('API_KEY_INVALID')) {
-        res.status(status === 400 ? 400 : 403).json({
-          error:
-            'Недействительный или отклонённый GEMINI_API_KEY. Проверьте ключ в панели Settings > Secrets.',
-        });
-        return;
+      const mapped = mapGeminiError(err);
+      if (!res.headersSent) {
+        res.status(mapped.status).json({ error: mapped.message });
+      } else {
+        res.write(`data: ${JSON.stringify({ error: mapped.message })}\n\n`);
+        res.write('data: [DONE]\n\n');
+        res.end();
       }
-
-      if (status === 429 || rawMessage.includes('RESOURCE_EXHAUSTED')) {
-        res.status(429).json({
-          error:
-            'Превышен лимит запросов к Gemini API. Подождите немного или проверьте квоту ключа в Settings > Secrets.',
-        });
-        return;
-      }
-
-      res.status(500).json({
-        error: 'Ошибка при обращении к ИИ-помощнику. Попробуйте повторить запрос.',
-      });
     }
   });
 
